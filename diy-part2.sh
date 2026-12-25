@@ -1,23 +1,20 @@
 #!/bin/bash
-# =================================================================
-# OpenWrt DIY script part 2 (After Update feeds)
-# =================================================================
+set -euo pipefail
 
-# 1. 修改后台默认管理 IP 为 192.168.2.1
-sed -i 's/192.168.1.1/192.168.2.1/g' package/base-files/files/bin/config_generate
+generate=package/base-files/files/bin/config_generate
+defaults=package/lean/default-settings/files/zzz-default-settings
+sed -i -E "s/192[.]168[.]1[.]1\\b/192.168.2.1/g; s/hostname='(OpenWrt|LEDE)'/hostname='MIHOME'/g" "$generate"
+sed -i -E "s/hostname=LEDE/hostname=MIHOME/g; s/DISTRIB_DESCRIPTION='[^']*'/DISTRIB_DESCRIPTION='MIHOME Built by GitHub Actions ($(date +%Y.%m.%d))'/" "$defaults"
+grep -Fq '192.168.2.1' "$generate"
+grep -Fq "hostname='MIHOME'" "$generate"
+grep -Fq 'MIHOME Built by GitHub Actions' "$defaults"
 
-# 2. 彻底修改默认主机名为 MIHOME（同时修改底层配置与 Lean 初始化脚本）
-sed -i 's/OpenWrt/MIHOME/g' package/base-files/files/bin/config_generate
-sed -i 's/LEDE/MIHOME/g' package/base-files/files/bin/config_generate
-sed -i 's/hostname=LEDE/hostname=MIHOME/g' package/lean/default-settings/files/zzz-default-settings
-
-# 3. 拉取最新 OpenClash 并清理 feeds 旧软链接，防止悬空死链接
-rm -rf feeds/luci/applications/luci-app-openclash
-rm -rf package/feeds/luci/luci-app-openclash
-rm -rf package/luci-app-openclash
-git clone --depth 1 -b master https://github.com/vernesong/OpenClash.git /tmp/OpenClash
-mv /tmp/OpenClash/luci-app-openclash package/luci-app-openclash
-rm -rf /tmp/OpenClash
-
-# 4. 固件构建描述信息自定义
-sed -i "s/DISTRIB_DESCRIPTION='.*'/DISTRIB_DESCRIPTION='MIHOME Built by GitHub Actions ($(date +%Y.%m.%d))'/g" package/lean/default-settings/files/zzz-default-settings
+# 先确认上游包完整，再替换 feeds 提供的版本。
+temp_dir=$(mktemp -d)
+trap 'rm -rf "$temp_dir"' EXIT
+bash "$GITHUB_WORKSPACE/scripts/retry.sh" git clone --depth 1 -b master \
+  https://github.com/vernesong/OpenClash.git "$temp_dir/OpenClash"
+test -s "$temp_dir/OpenClash/luci-app-openclash/Makefile"
+git -C "$temp_dir/OpenClash" rev-parse HEAD > openclash.commit
+rm -rf feeds/luci/applications/luci-app-openclash package/feeds/luci/luci-app-openclash package/luci-app-openclash
+mv "$temp_dir/OpenClash/luci-app-openclash" package/luci-app-openclash

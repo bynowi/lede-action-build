@@ -14,12 +14,17 @@ env:
   UPLOAD_FIRMWARE: true
   UPLOAD_RELEASE: true
   TZ: Asia/Shanghai
+  CCACHE_MAXSIZE: 2G
 
 jobs:
   build:
     permissions:
       contents: write
     runs-on: ubuntu-24.04
+
+    defaults:
+      run:
+        shell: bash
 
     steps:
     - name: 1. 检出仓库代码
@@ -37,8 +42,8 @@ jobs:
       env:
         DEBIAN_FRONTEND: noninteractive
       run: |
-        sudo -E apt-get -qq update
-        sudo -E apt-get -qq install ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+        sudo -E apt-get -o Acquire::Retries=3 -qq update
+        sudo -E apt-get -o Acquire::Retries=3 -qq install ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
         bzip2 ccache clang cmake cpio curl device-tree-compiler flex gawk gettext gcc-multilib \
         g++-multilib git libnsl-dev gperf haveged help2man intltool lib32gcc-s1 libc6-dev-i386 libelf-dev \
         libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev libncurses-dev libpython3-dev \
@@ -46,8 +51,8 @@ jobs:
         ninja-build p7zip p7zip-full patch pkgconf python3 python3-pip python3-ply python3-docutils \
         python3-pyelftools python3-setuptools qemu-utils quilt re2c rsync scons squashfs-tools subversion \
         swig texinfo uglifyjs upx-ucl unzip vim wget xmlto xxd zlib1g-dev bc libfuse-dev
-        sudo -E apt-get -qq autoremove --purge
-        sudo -E apt-get -qq clean
+        sudo -E apt-get -o Acquire::Retries=3 -qq autoremove --purge
+        sudo -E apt-get -o Acquire::Retries=3 -qq clean
         sudo timedatectl set-timezone "$TZ"
         sudo mkdir -p /workdir
         sudo chown $USER:$GROUPS /workdir
@@ -56,77 +61,83 @@ jobs:
       working-directory: /workdir
       run: |
         df -hT $PWD
-        git clone --depth 1 $REPO_URL -b $REPO_BRANCH lede
+        bash "$GITHUB_WORKSPACE/scripts/retry.sh" git clone --depth 1 "$REPO_URL" -b "$REPO_BRANCH" lede
         echo "LEDE_COMMIT=$(git -C lede rev-parse HEAD)" >> "$GITHUB_ENV"
 
-    - name: 5. 执行 diy-part1 并更新安装 Feeds
+    - name: 5. 更新软件源并加载定制配置
+      working-directory: /workdir/lede
       run: |
-        [ -e "$DIY_P1_SH" ] && chmod +x "$DIY_P1_SH" && cp "$DIY_P1_SH" /workdir/lede/
-        cd /workdir/lede
-        [ -e "$DIY_P1_SH" ] && ./"$DIY_P1_SH"
-        ./scripts/feeds update -a
+        bash "$GITHUB_WORKSPACE/$DIY_P1_SH"
+        bash "$GITHUB_WORKSPACE/scripts/retry.sh" ./scripts/feeds update -a
         ./scripts/feeds install -a
-
-    - name: 6. 加载配置并执行 diy-part2
-      run: |
-        [ -e "$DIY_P2_SH" ] && chmod +x "$DIY_P2_SH" && cp "$DIY_P2_SH" /workdir/lede/
-        [ -e "$CONFIG_FILE" ] && cp "$CONFIG_FILE" /workdir/lede/.config
-        cd /workdir/lede
-        [ -e "$DIY_P2_SH" ] && ./"$DIY_P2_SH"
-
-    - name: 7. 生成完整配置并预下载依赖包 (Download Package)
-      id: package
-      run: |
-        cd /workdir/lede
+        cp "$GITHUB_WORKSPACE/$CONFIG_FILE" .config
+        bash "$GITHUB_WORKSPACE/$DIY_P2_SH"
         make defconfig
-        make download -j8
-        find dl -size -1024c -exec ls -l {} \;
-        find dl -size -1024c -exec rm -f {} \;
+        grep -Fxq 'CONFIG_CCACHE=y' .config
+        bash "$GITHUB_WORKSPACE/scripts/check-packages.sh" .config
 
-    - name: 8. 执行固件编译
-      id: compile
-      run: |
-        cd /workdir/lede
-        echo -e "$(nproc) thread compile"
-        make -j$(nproc) || make -j1 V=s || exit 1
-        echo "status=success" >> $GITHUB_OUTPUT
-        grep '^CONFIG_TARGET.*DEVICE.*=y' .config | sed -r 's/.*DEVICE_(.*)=y/\1/' > DEVICE_NAME
-        [ -s DEVICE_NAME ] && echo "DEVICE_NAME=_$(cat DEVICE_NAME)" >> $GITHUB_ENV
-        echo "FILE_DATE=_$(date +"%Y%m%d%H%M")" >> $GITHUB_ENV
+    - name: 6. 缓存源码下载和编译结果
+      uses: actions/cache@v5
+      with:
+        path: |
+          /workdir/lede/dl
+          /workdir/lede/.ccache
+        key: lede-x86-64-v1-${{ hashFiles('seed.config') }}-${{ env.LEDE_COMMIT }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: |
+          lede-x86-64-v1-${{ hashFiles('seed.config') }}-
+          lede-x86-64-v1-
 
-    - name: 9. 检查并整理编译产物
-      id: organize
-      if: (env.UPLOAD_RELEASE == 'true' || env.UPLOAD_FIRMWARE == 'true') && steps.compile.outputs.status == 'success' && !cancelled()
+    - name: 7. 下载编译依赖
+      working-directory: /workdir/lede
       run: |
-        cd /workdir/lede/bin/targets/*/* || (echo "Targets directory does not exist!" && exit 1)
-        compgen -G "*.img.gz" > /dev/null || { echo "Missing firmware image"; exit 1; }
-        rm -rf packages
-        rm -rf *rootfs*.tar.gz
-        echo "FIRMWARE=$PWD" >> $GITHUB_ENV
-        echo "status=success" >> $GITHUB_OUTPUT
+        bash "$GITHUB_WORKSPACE/scripts/retry.sh" make download -j8 2>&1 | tee download.log
+
+    - name: 8. 编译固件，失败时输出单线程详细日志
+      working-directory: /workdir/lede
+      run: |
+        make -j"$(nproc)" 2>&1 | tee compile.log || make -j1 V=s 2>&1 | tee -a compile.log
+        echo "FILE_DATE=_$(date +%Y%m%d%H%M)" >> "$GITHUB_ENV"
+
+    - name: 9. 验证软件包和镜像并保存构建信息
+      if: env.UPLOAD_RELEASE == 'true' || env.UPLOAD_FIRMWARE == 'true'
+      working-directory: /workdir/lede
+      run: |
+        bash "$GITHUB_WORKSPACE/scripts/package-firmware.sh"
+        echo "FIRMWARE=/workdir/firmware" >> "$GITHUB_ENV"
+
+    - name: 保存失败日志
+      if: failure()
+      uses: actions/upload-artifact@v7.0.2
+      with:
+        name: LEDE-failure-${{ github.run_id }}-${{ github.run_attempt }}
+        include-hidden-files: true
+        if-no-files-found: warn
+        path: |
+          /workdir/lede/*.log
+          /workdir/lede/logs/
+          /workdir/lede/.config
+          /workdir/lede/bin/targets/x86/64/*.manifest
 
     - name: 10. 上传固件至 GitHub Artifacts
       uses: actions/upload-artifact@v7.0.2
-      if: env.UPLOAD_FIRMWARE == 'true' && steps.organize.outputs.status == 'success' && !cancelled()
+      if: env.UPLOAD_FIRMWARE == 'true'
       with:
-        name: OpenWrt_firmware${{ env.DEVICE_NAME }}${{ env.FILE_DATE }}
+        name: OpenWrt_firmware_x86_64${{ env.FILE_DATE }}
         path: ${{ env.FIRMWARE }}
 
     - name: 11. 生成 Release 标签与发布信息
       id: tag
-      if: env.UPLOAD_RELEASE == 'true' && steps.organize.outputs.status == 'success' && !cancelled()
+      if: env.UPLOAD_RELEASE == 'true'
       run: |
         echo "release_tag=MIHOME-LEDE-$(date +"%Y.%m.%d-%H%M")" >> $GITHUB_OUTPUT
-        touch release.txt
-        echo "### 固件构建信息" >> release.txt
+        echo "### MIHOME LEDE" > release.txt
+        echo "内核、OpenClash 和各软件源版本见 versions.txt，下载后可用 sha256sum -c sha256sums 校验。" >> release.txt
         echo "- **目标架构**: x86_64 工控机 (支持 UEFI / Legacy 引导)" >> release.txt
         echo "- **默认主机名**: \`MIHOME\`" >> release.txt
         echo "- **源码分支**: ${{ env.REPO_URL }} [${{ env.REPO_BRANCH }}]" >> release.txt
         echo "- **源码提交**: [${LEDE_COMMIT:0:12}]($REPO_URL/commit/$LEDE_COMMIT)" >> release.txt
         echo "- **构建时间**: $(date +"%Y年%m月%d日 %H:%M:%S")" >> release.txt
         echo "- **默认后台 IP**: \`192.168.2.1\`" >> release.txt
-        echo "- **默认账号密码**: \`root\` / \`password\`" >> release.txt
-        echo "status=success" >> $GITHUB_OUTPUT
 
     - name: 12. 自动发布至 GitHub Releases
       uses: softprops/action-gh-release@v3.1.1
@@ -136,4 +147,5 @@ jobs:
       with:
         tag_name: ${{ steps.tag.outputs.release_tag }}
         body_path: release.txt
+        fail_on_unmatched_files: true
         files: ${{ env.FIRMWARE }}/*
