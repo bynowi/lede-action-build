@@ -1,0 +1,4 @@
+#!/bin/sh
+# Only the first-boot path may create a partition. Later boots retry mounting only.
+/usr/sbin/mihome-storage initialize
+exit 0

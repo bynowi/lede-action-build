@@ -15,6 +15,10 @@ env:
   UPLOAD_RELEASE: true
   TZ: Asia/Shanghai
   CCACHE_MAXSIZE: 2G
+  AUTO_STORAGE: 'true'
+  AUTO_PARTITION: 'false'
+  DATA_MOUNT_POINT: /mnt/data
+  DATA_UUID: d29fdd49-6822-4f7d-8b2b-a27004e33e7c
 
 jobs:
   build:
@@ -72,6 +76,7 @@ jobs:
         ./scripts/feeds install -a
         cp "$GITHUB_WORKSPACE/$CONFIG_FILE" .config
         bash "$GITHUB_WORKSPACE/$DIY_P2_SH"
+        bash "$GITHUB_WORKSPACE/scripts/install-storage.sh"
         make defconfig
         grep -Fxq 'CONFIG_CCACHE=y' .config
         bash "$GITHUB_WORKSPACE/scripts/check-packages.sh" .config
