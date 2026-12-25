@@ -5,6 +5,7 @@ required=(
   luci-theme-design luci-theme-argon luci-app-argon-config
   luci-app-rp-pppoe-server luci-app-ramfree luci-app-openclash
   luci-app-zerotier luci-app-dockerman luci-app-p910nd
+  syncthing luci-app-syncthing luci-i18n-syncthing-zh-cn
   kmod-usb-net-rndis kmod-usb-net-cdc-ncm kmod-usb-net-cdc-mbim
   kmod-usb-net-qmi-wwan kmod-usb-net-huawei-cdc-ncm
   kmod-usb-serial-option kmod-usb-serial-wwan kmod-usb-serial-qualcomm
