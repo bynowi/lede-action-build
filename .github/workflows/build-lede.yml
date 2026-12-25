@@ -131,7 +131,7 @@ jobs:
       run: |
         echo "release_tag=MIHOME-LEDE-Fluent-$(date +"%Y.%m.%d-%H%M")" >> $GITHUB_OUTPUT
         echo "### MIHOME LEDE · Fluent" > release.txt
-        echo "默认主题 Fluent，可切换至 Argon 或 Design。" >> release.txt
+        echo "LuCI 主题：Fluent（含简体中文）。" >> release.txt
         echo "内核、OpenClash 和各软件源版本见 versions.txt，下载后可用 sha256sum -c sha256sums 校验。" >> release.txt
         echo "- **目标架构**: x86_64 工控机 (支持 UEFI / Legacy 引导)" >> release.txt
         echo "- **默认主机名**: \`MIHOME\`" >> release.txt

@@ -2,7 +2,6 @@
 set -euo pipefail
 
 required=(
-  luci-theme-design luci-theme-argon luci-app-argon-config
   luci-theme-fluent luci-i18n-fluent-zh-cn
   luci-app-rp-pppoe-server luci-app-ramfree luci-app-openclash
   luci-app-zerotier luci-app-dockerman luci-app-p910nd
@@ -18,6 +17,15 @@ case "$1" in
   *) exit 2 ;;
 esac
 failed=0
+while IFS= read -r pkg; do
+  case "$pkg" in
+    luci-theme-fluent) continue ;;
+    luci-theme-*|luci-app-argon-config|luci-app-design-config|luci-i18n-argon-config-*|luci-i18n-design-config-*)
+      echo "::error::$1 unexpected theme package: $pkg"
+      failed=1
+      ;;
+  esac
+done <<< "$packages"
 for pkg in "${required[@]}"; do
   if ! grep -Fxq "$pkg" <<< "$packages"; then
     echo "::error::$1 missing $pkg"

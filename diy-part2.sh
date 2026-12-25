@@ -26,4 +26,7 @@ test -s "$temp_dir/fluent/luci-theme-fluent/Makefile"
 git -C "$temp_dir/fluent" rev-parse HEAD > fluent.commit
 cp "$temp_dir/fluent/manifest.json" fluent-source.json
 mv "$temp_dir/fluent/luci-theme-fluent" package/luci-theme-fluent
+# Lean 默认选入 Design，LuCI 集合还会强制依赖 Bootstrap。
+sed -i -E 's/\<(luci-theme-design|luci-app-design-config)\>//g' include/target.mk
+sed -i 's/+luci-theme-bootstrap\>/+luci-theme-fluent/g' feeds/luci/collections/luci-light/Makefile
 install -Dm755 "$GITHUB_WORKSPACE/scripts/fluent-defaults.sh" files/etc/uci-defaults/zzzz-mihome-fluent
