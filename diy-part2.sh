@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+source "$GITHUB_WORKSPACE/versions.conf"
 
 # Keep the sample WAN policies and cellular dialing inactive on fresh installs.
 qmodem_config=feeds/qmodem/application/qmodem/files/etc/config/qmodem
@@ -19,18 +20,19 @@ grep -Fq 'MIHOME Built by GitHub Actions' "$defaults"
 # 先确认上游包完整，再替换 feeds 提供的版本。
 temp_dir=$(mktemp -d)
 trap 'rm -rf "$temp_dir"' EXIT
-bash "$GITHUB_WORKSPACE/scripts/retry.sh" git clone --depth 1 -b master \
-  https://github.com/vernesong/OpenClash.git "$temp_dir/OpenClash"
+bash "$GITHUB_WORKSPACE/scripts/checkout-source.sh" https://github.com/vernesong/OpenClash.git "$OPENCLASH_COMMIT" "$temp_dir/OpenClash"
 test -s "$temp_dir/OpenClash/luci-app-openclash/Makefile"
 git -C "$temp_dir/OpenClash" rev-parse HEAD > openclash.commit
 rm -rf feeds/luci/applications/luci-app-openclash package/feeds/luci/luci-app-openclash package/luci-app-openclash
 mv "$temp_dir/OpenClash/luci-app-openclash" package/luci-app-openclash
 
-# Fluent 的 package 分支直接提供可编译的完整主题。
-bash "$GITHUB_WORKSPACE/scripts/retry.sh" git clone --depth 1 -b package \
-  https://github.com/LazuliKao/luci-theme-fluent.git "$temp_dir/fluent"
+archive="$GITHUB_WORKSPACE/vendor/fluent.tar.gz"
+echo "$FLUENT_SHA256  $archive" | sha256sum -c -
+[[ $(git get-tar-commit-id < <(gzip -dc "$archive")) == "$FLUENT_COMMIT" ]]
+mkdir "$temp_dir/fluent"
+tar -xzf "$archive" -C "$temp_dir/fluent"
 test -s "$temp_dir/fluent/luci-theme-fluent/Makefile"
-git -C "$temp_dir/fluent" rev-parse HEAD > fluent.commit
+echo "$FLUENT_COMMIT" > fluent.commit
 cp "$temp_dir/fluent/manifest.json" fluent-source.json
 mv "$temp_dir/fluent/luci-theme-fluent" package/luci-theme-fluent
 # Lean 默认选入 Design，LuCI 集合还会强制依赖 Bootstrap。

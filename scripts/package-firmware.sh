@@ -25,8 +25,9 @@ done
 )
 cp "$target"/*.img.gz "$output/"
 cp .config "$output/build.config"
+cp "$GITHUB_WORKSPACE/versions.conf" "$output/"
 {
-  echo "MIHOME $GITHUB_SHA"
+  echo "MIHOME $FIRMWARE_VERSION $GITHUB_SHA"
   echo "Modem $MODEM_PROFILE"
   echo "LEDE $LEDE_COMMIT"
   echo "OpenClash $(cat openclash.commit)"
@@ -44,5 +45,5 @@ cp .config "$output/build.config"
 } > "$output/versions.txt"
 
 cd "$output"
-sha256sum -- *.img.gz *.manifest build.config versions.txt > sha256sums
+sha256sum -- *.img.gz *.manifest build.config versions.conf versions.txt > sha256sums
 sha256sum -c sha256sums
