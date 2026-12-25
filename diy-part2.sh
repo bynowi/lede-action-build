@@ -18,3 +18,12 @@ test -s "$temp_dir/OpenClash/luci-app-openclash/Makefile"
 git -C "$temp_dir/OpenClash" rev-parse HEAD > openclash.commit
 rm -rf feeds/luci/applications/luci-app-openclash package/feeds/luci/luci-app-openclash package/luci-app-openclash
 mv "$temp_dir/OpenClash/luci-app-openclash" package/luci-app-openclash
+
+# Fluent 的 package 分支直接提供可编译的完整主题。
+bash "$GITHUB_WORKSPACE/scripts/retry.sh" git clone --depth 1 -b package \
+  https://github.com/LazuliKao/luci-theme-fluent.git "$temp_dir/fluent"
+test -s "$temp_dir/fluent/luci-theme-fluent/Makefile"
+git -C "$temp_dir/fluent" rev-parse HEAD > fluent.commit
+cp "$temp_dir/fluent/manifest.json" fluent-source.json
+mv "$temp_dir/fluent/luci-theme-fluent" package/luci-theme-fluent
+install -Dm755 "$GITHUB_WORKSPACE/scripts/fluent-defaults.sh" files/etc/uci-defaults/zzzz-mihome-fluent

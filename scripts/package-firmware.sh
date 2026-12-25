@@ -29,6 +29,8 @@ cp .config "$output/build.config"
   echo "MIHOME $GITHUB_SHA"
   echo "LEDE $LEDE_COMMIT"
   echo "OpenClash $(cat openclash.commit)"
+  echo "Fluent package $(cat fluent.commit)"
+  jq -r '"Fluent \(.version) source \(.sourceCommit)"' fluent-source.json
   if ! grep '^kernel ' "$target"/*.manifest; then
     cat build_dir/target-*/linux-x86_64/linux-*/include/config/kernel.release
   fi

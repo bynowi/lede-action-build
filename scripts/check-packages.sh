@@ -3,6 +3,7 @@ set -euo pipefail
 
 required=(
   luci-theme-design luci-theme-argon luci-app-argon-config
+  luci-theme-fluent luci-i18n-fluent-zh-cn
   luci-app-rp-pppoe-server luci-app-ramfree luci-app-openclash
   luci-app-zerotier luci-app-dockerman luci-app-p910nd
   syncthing luci-app-syncthing luci-i18n-syncthing-zh-cn
