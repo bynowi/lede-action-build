@@ -2,6 +2,13 @@ name: Build Lean's LEDE for x86
 
 on:
   workflow_dispatch:
+    inputs:
+      modem:
+        description: 蜂窝模块配置
+        type: choice
+        default: ec20
+        options:
+          - ec20
 #   schedule:
 #     - cron: '0 19 * * 0' # 每周日自动编译（UTC 19:00 = 北京时间周一 03:00），按需开启
 
@@ -9,6 +16,7 @@ env:
   REPO_URL: https://github.com/coolsnowwolf/lede
   REPO_BRANCH: master
   CONFIG_FILE: seed.config
+  MODEM_PROFILE: ${{ inputs.modem || 'ec20' }}
   DIY_P1_SH: diy-part1.sh
   DIY_P2_SH: diy-part2.sh
   UPLOAD_FIRMWARE: true
@@ -74,7 +82,7 @@ jobs:
         bash "$GITHUB_WORKSPACE/$DIY_P1_SH"
         bash "$GITHUB_WORKSPACE/scripts/retry.sh" ./scripts/feeds update -a
         ./scripts/feeds install -a
-        cp "$GITHUB_WORKSPACE/$CONFIG_FILE" .config
+        cat "$GITHUB_WORKSPACE/$CONFIG_FILE" "$GITHUB_WORKSPACE/modems/$MODEM_PROFILE.config" > .config
         bash "$GITHUB_WORKSPACE/$DIY_P2_SH"
         bash "$GITHUB_WORKSPACE/scripts/install-storage.sh"
         make defconfig
@@ -87,9 +95,9 @@ jobs:
         path: |
           /workdir/lede/dl
           /workdir/lede/.ccache
-        key: lede-x86-64-v1-${{ hashFiles('seed.config') }}-${{ env.LEDE_COMMIT }}-${{ github.run_id }}-${{ github.run_attempt }}
+        key: lede-x86-64-v1-${{ hashFiles('seed.config', 'modems/*.config') }}-${{ env.LEDE_COMMIT }}-${{ github.run_id }}-${{ github.run_attempt }}
         restore-keys: |
-          lede-x86-64-v1-${{ hashFiles('seed.config') }}-
+          lede-x86-64-v1-${{ hashFiles('seed.config', 'modems/*.config') }}-
           lede-x86-64-v1-
 
     - name: 7. 下载编译依赖
@@ -127,15 +135,15 @@ jobs:
       uses: actions/upload-artifact@v7.0.2
       if: env.UPLOAD_FIRMWARE == 'true'
       with:
-        name: MIHOME_Fluent_x86_64${{ env.FILE_DATE }}
+        name: MIHOME_Fluent_4G_${{ env.MODEM_PROFILE }}_x86_64${{ env.FILE_DATE }}
         path: ${{ env.FIRMWARE }}
 
     - name: 11. 生成 Release 标签与发布信息
       id: tag
       if: env.UPLOAD_RELEASE == 'true'
       run: |
-        echo "release_tag=MIHOME-LEDE-Fluent-$(date +"%Y.%m.%d-%H%M")" >> $GITHUB_OUTPUT
-        echo "### MIHOME LEDE · Fluent" > release.txt
+        echo "release_tag=MIHOME-LEDE-Fluent-4G-$MODEM_PROFILE-$(date +"%Y.%m.%d-%H%M")" >> $GITHUB_OUTPUT
+        echo "### MIHOME LEDE · Fluent 4G · $MODEM_PROFILE" > release.txt
         echo "LuCI 主题：Fluent（含简体中文）。" >> release.txt
         echo "内核、OpenClash 和各软件源版本见 versions.txt，下载后可用 sha256sum -c sha256sums 校验。" >> release.txt
         echo "- **目标架构**: x86_64 工控机 (支持 UEFI / Legacy 引导)" >> release.txt

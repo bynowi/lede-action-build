@@ -27,6 +27,7 @@ cp "$target"/*.img.gz "$output/"
 cp .config "$output/build.config"
 {
   echo "MIHOME $GITHUB_SHA"
+  echo "Modem $MODEM_PROFILE"
   echo "LEDE $LEDE_COMMIT"
   echo "OpenClash $(cat openclash.commit)"
   echo "Fluent package $(cat fluent.commit)"

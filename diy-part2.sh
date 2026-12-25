@@ -1,6 +1,13 @@
 #!/bin/bash
 set -euo pipefail
 
+# Keep the sample WAN policies and cellular dialing inactive on fresh installs.
+qmodem_config=feeds/qmodem/application/qmodem/files/etc/config/qmodem
+mwan_config=feeds/packages/net/mwan3/files/etc/config/mwan3
+sed -i -E "s/^([[:space:]]*option enable_dial[[:space:]]+)'1'/\1'0'/" "$qmodem_config"
+grep -Eq "option enable_dial[[:space:]]+'0'" "$qmodem_config"
+sed -i -E "s/^([[:space:]]*option enabled[[:space:]]+)'1'/\1'0'/" "$mwan_config"
+
 generate=package/base-files/files/bin/config_generate
 defaults=package/lean/default-settings/files/zzz-default-settings
 sed -i -E "s/192[.]168[.]1[.]1\\b/192.168.2.1/g; s/hostname='(OpenWrt|LEDE)'/hostname='MIHOME'/g" "$generate"
