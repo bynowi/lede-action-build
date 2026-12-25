@@ -1,0 +1,132 @@
+#!/bin/sh
+set -eu
+. /usr/share/mihome-storage.conf
+
+fail() {
+    logger -t mihome-storage -p daemon.err "$*"
+    echo "$*" >&2
+    exit 1
+}
+
+# Resolve /dev/root through the kernel's device number, including SquashFS /rom.
+root_id=$(awk '$5 == "/rom" {print $3; exit}' /proc/self/mountinfo)
+[ -n "$root_id" ] || root_id=$(awk '$5 == "/" {print $3; exit}' /proc/self/mountinfo)
+root=$(readlink -f "/sys/dev/block/$root_id") || fail "Cannot resolve system disk"
+[ "$(cat "$root/partition" 2>/dev/null)" = 2 ] || fail "Expected LEDE on partition 2"
+disk=${root%/*}
+name=${disk##*/}
+case "$name" in
+    sd*) prefix=$name ;;
+    nvme*n*|mmcblk*) prefix=${name}p ;;
+    *) fail "Unsupported system disk: $name" ;;
+esac
+part=${prefix}3
+dev=/dev/$part
+node=$disk/$part
+action=${1:-check}
+
+identify() {
+    uuid=$(blkid -p -s UUID -o value "$dev") || return 1
+    [ -n "$uuid" ] && [ "$(blkid -p -s TYPE -o value "$dev")" = ext4 ] || return 1
+    saved=$(uci -q get fstab.mihome_data.uuid || true)
+    if [ -n "$saved" ]; then
+        [ "$uuid" = "$saved" ]
+    else
+        [ "$uuid" = "$known_uuid" ] || [ "$(blkid -p -s LABEL -o value "$dev")" = MIHOME-DATA ]
+    fi
+}
+
+if [ "$action" = owns ]; then
+    [ "$2" = "$part" ] && identify
+    exit $?
+fi
+
+mounted() {
+    awk -v id="$(cat "$node/dev")" -v path="$target" '
+        $5 == path { count++; ok=($3 == id && $4 == "/" && $6 ~ /^rw(,|$)/ && / - ext4 /) }
+        $5 == path "/docker" && $3 != id { conflict=1 }
+        END { exit !(count == 1 && ok && !conflict) }' /proc/self/mountinfo
+}
+
+create_partition() {
+    # Only support a fresh LEDE GPT layout on a writable 512-byte-sector disk.
+    [ "$(cat "$disk/ro")" = 0 ] && [ "$(cat "$disk/queue/logical_block_size")" = 512 ] ||
+        fail "Unsupported disk geometry"
+    [ "$(blkid -p -s PTTYPE -o value "/dev/$name")" = gpt ] || fail "Expected GPT"
+    [ -f "$disk/${prefix}1/partition" ] || fail "Missing boot partition"
+    start=$(( ( $(cat "$root/start") + $(cat "$root/size") + 2047 ) / 2048 * 2048 ))
+    end=$(( $(cat "$disk/size") - 2049 ))
+    [ $((end - start)) -ge 8388608 ] || fail "Less than 4 GiB available"
+    for entry in "$disk"/*/partition; do
+        case "$(cat "$entry")" in
+            1|128) [ $(( $(cat "${entry%/*}/start") + $(cat "${entry%/*}/size") )) -le "$(cat "$root/start")" ] ||
+                fail "Unexpected partition layout" ;;
+            2) ;;
+            *) fail "Extra partitions found on $name" ;;
+        esac
+    done
+    # Refuse a stale filesystem left behind by a previous whole-image flash.
+    if probe=$(blkid -p -O "$((start * 512))" -S "$(((end - start + 1) * 512))" "/dev/$name" 2>&1); then
+        fail "Existing filesystem in free space"
+    else
+        [ "$?" = 2 ] && [ -z "$probe" ] || fail "Could not verify free space"
+    fi
+    parted -s -f "/dev/$name" unit s mkpart MIHOME-DATA ext4 "${start}s" "${end}s" ||
+        fail "Partition creation failed; inspect partition table"
+    [ -b "$dev" ] || partx -a -n 3 "/dev/$name" || fail "Partition not visible; inspect before retry"
+    [ -b "$dev" ] && [ "$(cat "$node/start")" = "$start" ] &&
+        [ "$(cat "$node/size")" = "$((end - start + 1))" ] || fail "Unexpected new partition geometry"
+    signatures=$(wipefs -n -o TYPE "$dev") || fail "Cannot inspect new partition"
+    [ -z "$signatures" ] || fail "Found existing data signature on $dev"
+    ! grep -q "^$dev " /proc/mounts || fail "New partition already mounted"
+    mkfs.ext4 -L MIHOME-DATA "$dev" || fail "Formatting new partition failed"
+}
+
+case "$action" in
+    initialize|mount|check) ;;
+    *) fail "Unknown storage action" ;;
+esac
+exec 9>/var/lock/mihome-storage.lock
+flock -w 30 9 || fail "Storage setup is busy"
+if [ ! -e "$node" ] && [ ! -e "$dev" ] && [ "$action" = initialize ] && [ "$auto_partition" = true ]; then
+    [ -z "$(uci -q get fstab.mihome_data.uuid || true)" ] || fail "Previously configured data disk is missing"
+    create_partition
+fi
+[ -b "$dev" ] && identify || fail "No recognized MIHOME Ext4 data partition on $dev"
+[ ! -L "$target" ] && [ ! -L "$target/docker" ] || fail "Unexpected storage symlink"
+[ -z "$(uci -q get dockerd.globals.alt_config_file || true)" ] || fail "Custom Docker configuration needs review"
+if [ "$action" = check ]; then
+    mounted && [ -d "$target/docker" ] && [ "$(uci -q get dockerd.globals.data_root)" = "$target/docker" ] ||
+        fail "Docker blocked: verify $dev at $target and Docker data_root"
+    exit 0
+fi
+
+if ! mounted; then
+    awk -v id="$(cat "$node/dev")" -v path="$target" '
+        $3 == id || $5 == path || index($5, path "/") == 1 { exit 1 }' /proc/self/mountinfo ||
+        fail "Conflicting mount for $dev or $target"
+    mkdir -p "$target"
+    [ -z "$(ls -A "$target")" ] || fail "Existing files under $target; migrate before mounting"
+    mount -t ext4 -o rw,noatime "$dev" "$target" || fail "Mount failed: $dev"
+fi
+mounted || fail "Mount verification failed at $target"
+for dir in docker appdata share syncthing media downloads backup; do
+    [ ! -L "$target/$dir" ] || fail "Unexpected symlink at $target/$dir"
+    mkdir -p "$target/$dir"
+done
+
+if [ "$(uci -q get fstab.mihome_data.uuid || true)" != "$uuid" ] ||
+   [ "$(uci -q get fstab.mihome_data.target || true)" != "$target" ]; then
+    uci set fstab.mihome_data=mount
+    uci set fstab.mihome_data.uuid="$uuid"
+    uci set fstab.mihome_data.target="$target"
+    uci set fstab.mihome_data.fstype=ext4
+    uci set fstab.mihome_data.options=rw,noatime
+    uci set fstab.mihome_data.enabled=1
+    uci commit fstab
+fi
+if [ "$(uci -q get dockerd.globals.data_root || true)" != "$target/docker" ]; then
+    uci set dockerd.globals.data_root="$target/docker"
+    uci commit dockerd
+fi
+logger -t mihome-storage "Verified $dev on $target"
