@@ -5,7 +5,7 @@ set -euo pipefail
 [[ $DATA_MOUNT_POINT =~ ^/mnt/[a-zA-Z0-9_-]+$ ]]
 [[ $DATA_UUID =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]]
 
-for file in etc/uci-defaults/99-mihome-storage etc/init.d/mihome-storage usr/sbin/mihome-storage; do
+for file in etc/uci-defaults/99-mihome-storage etc/uci-defaults/99-mihome-services etc/init.d/mihome-storage usr/sbin/mihome-storage; do
   install -Dm755 "$GITHUB_WORKSPACE/files/$file" "files/$file"
 done
 mkdir -p files/usr/share

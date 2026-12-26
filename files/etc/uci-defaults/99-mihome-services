@@ -1,0 +1,28 @@
+#!/bin/sh
+# Patch installed scripts only when the pinned package layout matches.
+st=/etc/init.d/syncthing
+if grep -Fq 'enabled|macprocs|nice|user|logfile)' "$st"; then
+    sed -i '
+        s/enabled|macprocs|nice|user|logfile)/enabled|macprocs|nice|user|logfile|gui_address|home)/
+        s/eval \$option=\$value/export "$option=$value"/
+        /config_load "syncthing"/a\        case "$home" in /mnt/*) /usr/sbin/mihome-storage check || return 1 ;; esac
+    ' "$st" || exit 1
+fi
+
+# Seed the RAM-backed filter cache only if the admin supplied a local copy.
+agh=/etc/init.d/adguardhome
+if [ -f "$agh" ] && ! grep -q 'seed-1.txt' "$agh"; then
+    sed -i '/mkdir .*"\$work_dir"$/a\
+        if [ ! -s "$work_dir/data/filters/1.txt" ] \&\& [ -s /etc/adguardhome/seed-1.txt ]; then\
+            mkdir -p "$work_dir/data/filters" \&\& cp /etc/adguardhome/seed-1.txt "$work_dir/data/filters/1.txt"\
+        fi' "$agh" || exit 1
+fi
+
+# The block hotplug helper checks sections of type samba4, LuCI uses samba.
+if [ -f /etc/config/samba4 ] && ! uci -q get samba4.hotplug >/dev/null; then
+    uci -q set samba4.@samba[0].autoshare=0
+    uci set samba4.hotplug=samba4
+    uci set samba4.hotplug.autoshare=0
+    uci commit samba4
+fi
+exit 0

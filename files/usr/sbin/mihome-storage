@@ -71,12 +71,16 @@ create_partition() {
     else
         [ "$?" = 2 ] && [ -z "$probe" ] || fail "Could not verify free space"
     fi
-    parted -s -f "/dev/$name" unit s mkpart MIHOME-DATA ext4 "${start}s" "${end}s" ||
+    # util-linux fdisk also relocates the backup GPT on older LEDE releases.
+    printf 'n\n3\n%s\n%s\nw\n' "$start" "$end" | fdisk -w never -W never "/dev/$name" ||
         fail "Partition creation failed; inspect partition table"
+    LC_ALL=C fdisk -l "/dev/$name" | awk -v dev="$dev" -v a="$start" -v b="$end" '
+        $1 == dev && $2 == a && $3 == b {ok=1} END {exit !ok}' ||
+        fail "Partition table verification failed"
     [ -b "$dev" ] || partx -a -n 3 "/dev/$name" || fail "Partition not visible; inspect before retry"
     [ -b "$dev" ] && [ "$(cat "$node/start")" = "$start" ] &&
         [ "$(cat "$node/size")" = "$((end - start + 1))" ] || fail "Unexpected new partition geometry"
-    signatures=$(wipefs -n -o TYPE "$dev") || fail "Cannot inspect new partition"
+    signatures=$(wipefs -n --output TYPE --noheadings "$dev") || fail "Cannot inspect new partition"
     [ -z "$signatures" ] || fail "Found existing data signature on $dev"
     ! grep -q "^$dev " /proc/mounts || fail "New partition already mounted"
     mkfs.ext4 -L MIHOME-DATA "$dev" || fail "Formatting new partition failed"
