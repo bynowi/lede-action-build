@@ -2,6 +2,13 @@
 set -euo pipefail
 source "$GITHUB_WORKSPACE/versions.conf"
 
+# Read LuCI's dropdown through its widget API and match rpcd's send_at key.
+qres=feeds/qmodem/luci/luci-app-qmodem-next/htdocs/luci-static/resources
+sed -i "s/document\.getElementById('at_port_' + modem\.id)\.value/select.getValue()/" "$qres/view/qmodem/debug.js"
+sed -i 's/params\.use_ubus = use_ubus;/params.use_ubus_flag = use_ubus;/' "$qres/qmodem/qmodem.js"
+grep -Fq 'var port = select.getValue();' "$qres/view/qmodem/debug.js"
+grep -Fq 'params.use_ubus_flag = use_ubus;' "$qres/qmodem/qmodem.js"
+
 # Keep the sample WAN policies and cellular dialing inactive on fresh installs.
 qmodem_config=feeds/qmodem/application/qmodem/files/etc/config/qmodem
 mwan_config=feeds/packages/net/mwan3/files/etc/config/mwan3
